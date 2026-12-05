@@ -6,7 +6,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from ..inverter.series import SPEC
-from .common import MAX_POINTS_CAP, AppContext, age_s, csv_response, parse_fields, parse_range
+from .common import MAX_POINTS_CAP, AppContext, age_s, client_of, csv_response, parse_fields, parse_range
 
 HISTORY_FIELDS = tuple(f.name for f in SPEC.fields)
 
@@ -65,17 +65,16 @@ def make_router(ctx: AppContext) -> APIRouter:
         }
 
     @r.get("/settings")
-    def settings():
+    def settings(request: Request):
         if ctx.controller is None:
             raise HTTPException(404, "inverter is disabled")
-        out = ctx.controller.describe()
-        return out
+        return ctx.controller.describe(client_of(request))
 
     @r.post("/settings/{key}")
     async def write_setting(key: str, body: SettingWrite, request: Request, x_control_pin: str | None = Header(None)):
         if ctx.controller is None:
             raise HTTPException(404, "inverter is disabled")
-        client = request.client.host if request.client else "unknown"
+        client = client_of(request)
         value = int(body.value) if body.value == int(body.value) else body.value
         return await ctx.controller.apply(key, value, pin=x_control_pin, client=client, confirm=body.confirm)
 

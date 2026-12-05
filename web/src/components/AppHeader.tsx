@@ -15,6 +15,7 @@ const NAV = [
   { href: "/", label: "Overview" },
   { href: "/battery/", label: "Battery" },
   { href: "/inverter/", label: "Inverter" },
+  { href: "/rules/", label: "Rules" },
   { href: "/system/", label: "System" },
 ];
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from .clock import now_ms
@@ -66,27 +66,38 @@ class BackgroundWriter:
 
 
 class Service:
-    def __init__(self, cfg: Config, store: Store, writer: BackgroundWriter, devices: list[Device]) -> None:
+    def __init__(
+        self,
+        cfg: Config,
+        store: Store,
+        writer: BackgroundWriter,
+        devices: list[Device],
+        jobs: dict[str, Callable[[], Awaitable[None]]] | None = None,
+    ) -> None:
         self.cfg = cfg
         self.store = store
         self.writer = writer
         self.devices = {d.source: d for d in devices}
-        self.restarts: dict[str, int] = dict.fromkeys(self.devices, 0)
+        self.jobs = jobs or {}  # other long-running tasks (e.g. the rules engine), supervised like drivers
+        self.restarts: dict[str, int] = dict.fromkeys([*self.devices, *self.jobs], 0)
 
     async def supervise(self, device: Device) -> None:
+        await self._supervise(device.source, device.run)
+
+    async def _supervise(self, name: str, run: Callable[[], Awaitable[None]]) -> None:
         attempt = 0
         while True:
             try:
-                await device.run()
-                log.warning("%s driver returned; restarting", device.source)
+                await run()
+                log.warning("%s returned; restarting", name)
             except asyncio.CancelledError:
                 raise
             except FatalDriverError:
                 raise
             except Exception as e:
-                log.exception("%s driver crashed", device.source)
-                self.writer.event("system", "driver_crashed", f"{device.source}: {type(e).__name__}: {e}")
-            self.restarts[device.source] += 1
+                log.exception("%s crashed", name)
+                self.writer.event("system", "driver_crashed", f"{name}: {type(e).__name__}: {e}")
+            self.restarts[name] += 1
             delay = RESTART_BACKOFF_S[min(attempt, len(RESTART_BACKOFF_S) - 1)]
             attempt += 1
             await asyncio.sleep(delay)
@@ -140,6 +151,7 @@ class Service:
         try:
             await asyncio.gather(
                 *(self.supervise(d) for d in self.devices.values()),
+                *(self._supervise(name, job) for name, job in self.jobs.items()),
                 self.sampler(),
                 self.maintenance(),
             )

@@ -158,22 +158,22 @@ def test_probe_is_read_only(tmp_path):
 def test_pin_guard_lockout():
     t = [0.0]
     g = PinGuard("1234", max_failures=3, lockout_s=60, clock=lambda: t[0])
-    g.check("a", "1234")
+    g.check("192.168.1.2", "1234")
     for _ in range(2):
         with pytest.raises(ControlError) as e:
-            g.check("a", "0000")
+            g.check("192.168.1.2", "0000")
         assert e.value.status == 401
     with pytest.raises(ControlError) as e:
-        g.check("a", "0000")
+        g.check("192.168.1.2", "0000")
     assert e.value.status == 423
     with pytest.raises(ControlError) as e:
-        g.check("a", "1234")  # even the right PIN while locked
+        g.check("192.168.1.2", "1234")  # even the right PIN while locked
     assert e.value.status == 423
-    g.check("b", "1234")  # other clients unaffected
+    g.check("192.168.1.3", "1234")  # other clients unaffected
     t[0] = 61
-    g.check("a", "1234")
+    g.check("192.168.1.2", "1234")
     with pytest.raises(ControlError) as e:
-        PinGuard("").check("a", "1234")
+        PinGuard("").check("192.168.1.2", "1234")
     assert e.value.status == 403
 
 
@@ -209,7 +209,9 @@ def test_write_enum_with_readback_and_audit(tmp_path):
     assert env.inverter.bus.writes == [(0xE204, 1)]
     ev = env.store.events(source="inverter")[0]
     assert (
-        ev["type"] == "inverter_setting" and "output_priority: 2 -> 1" in ev["detail"] and "testclient" in ev["detail"]
+        ev["type"] == "inverter_setting"
+        and "output_priority: 2 -> 1" in ev["detail"]
+        and "192.168.1.20" in ev["detail"]
     )
     env.store.close()
 

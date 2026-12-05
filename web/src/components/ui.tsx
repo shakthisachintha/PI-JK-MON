@@ -163,11 +163,13 @@ export function Dialog({
   title,
   onClose,
   children,
+  wide,
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: React.ReactNode;
+  wide?: boolean;
 }) {
   if (!open) return null;
   return (
@@ -181,7 +183,10 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="w-full max-w-md rounded-xl border border-border bg-surface p-5 shadow-xl"
+        className={cx(
+          "max-h-[calc(100dvh-2rem)] w-full overflow-y-auto rounded-xl border border-border bg-surface p-5 shadow-xl",
+          wide ? "max-w-2xl" : "max-w-md",
+        )}
       >
         <h2 className="mb-3 text-base font-semibold">{title}</h2>
         {children}

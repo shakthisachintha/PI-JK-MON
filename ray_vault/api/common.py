@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from fastapi import Request
 from fastapi.responses import StreamingResponse
 
 from ..bms.driver import BmsDriver
@@ -17,8 +18,15 @@ from ..core.store import DAY_MS, QueryError, Store
 from ..core.system import SystemMonitor
 from ..inverter.controls import Controller
 from ..inverter.driver import InverterDriver
+from ..rules.engine import RulesEngine
 
 MAX_POINTS_CAP = 5000
+
+
+def client_of(request: Request) -> str:
+    """The client's address. Behind `tailscale serve` (a proxy on localhost) uvicorn has already replaced the
+    proxy's address with the X-Forwarded-For one; it only trusts that header from localhost."""
+    return request.client.host if request.client else "unknown"
 
 
 @dataclass
@@ -28,6 +36,7 @@ class AppContext:
     bms: BmsDriver | None = None
     inverter: InverterDriver | None = None
     controller: Controller | None = None
+    rules: RulesEngine | None = None
     started_ms: int = field(default_factory=now_ms)
     monitor: SystemMonitor | None = None
 

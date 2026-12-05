@@ -10,11 +10,15 @@
 #
 # SwiftBar menu-bar plugin. The "10s" in the filename is the refresh interval; rename to change it.
 # Settings (edit here, or set them via <swiftbar.environment>):
-#   RAYVAULT_URL  dashboard URL
-#   SHOW_SOLAR    1 = also show solar power in the menu bar while the panels produce, 0 = SOC + battery only
+#   RAYVAULT_URL         dashboard URL on the home network (tried first, with a short timeout)
+#   RAYVAULT_REMOTE_URL  dashboard URL over Tailscale, e.g. https://raspberryss.your-tailnet.ts.net (tried when
+#                        the home URL doesn't answer; leave empty for home only)
+#   SHOW_SOLAR           1 = also show solar power in the menu bar while the panels produce, 0 = SOC + battery only
 
 RAYVAULT_URL="${RAYVAULT_URL:-${JKBMS_URL:-http://raspberryss.local:8080}}"
 RAYVAULT_URL="${RAYVAULT_URL%/}"
+RAYVAULT_REMOTE_URL="${RAYVAULT_REMOTE_URL:-}"
+RAYVAULT_REMOTE_URL="${RAYVAULT_REMOTE_URL%/}"
 SHOW_SOLAR="${SHOW_SOLAR:-1}"
 
 PATH="/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -29,30 +33,47 @@ if ! command -v jq >/dev/null; then
   exit 0
 fi
 
-fetch() { curl -fsS --max-time "$2" "$RAYVAULT_URL$1" 2>/dev/null; }
+# fetch BASE PATH CONNECT_TIMEOUT MAX_TIME
+fetch() { curl -fsS --connect-timeout "$3" --max-time "$4" "$1$2" 2>/dev/null; }
+
+# Home first (fails fast away from home: .local doesn't resolve), then Tailscale.
+BASE="" via=""
+if ov=$(fetch "$RAYVAULT_URL" /api/overview 1.5 3) && jq -e .ts >/dev/null 2>&1 <<<"$ov"; then
+  BASE="$RAYVAULT_URL" via="home network"
+elif [[ -n "$RAYVAULT_REMOTE_URL" ]] && ov=$(fetch "$RAYVAULT_REMOTE_URL" /api/overview 3 6) &&
+  jq -e .ts >/dev/null 2>&1 <<<"$ov"; then
+  BASE="$RAYVAULT_REMOTE_URL" via="Tailscale"
+fi
 
 offline=false
-if ov=$(fetch /api/overview 4) && jq -e .ts >/dev/null 2>&1 <<<"$ov"; then
-  bms=$(fetch /api/bms/current 3) && jq -e . >/dev/null 2>&1 <<<"$bms" || bms=null
+if [[ -n "$BASE" ]]; then
+  bms=$(fetch "$BASE" /api/bms/current 1.5 3) && jq -e . >/dev/null 2>&1 <<<"$bms" || bms=null
   body=$(jq -n --argjson ov "$ov" --argjson bms "$bms" --argjson fetched "$(date +%s)" \
     '{ov: $ov, bms: $bms, fetched: $fetched}')
   printf '%s' "$body" >"$CACHE"
 elif [[ -s "$CACHE" ]]; then
   offline=true
   body=$(cat "$CACHE")
+  BASE="${RAYVAULT_REMOTE_URL:-$RAYVAULT_URL}"
 else
   echo ":bolt.house: – | symbolize=true"
   echo "---"
   echo "Cannot reach $RAYVAULT_URL | color=#dc2626"
-  echo "Check the Pi, or that you're on the home network | size=12"
+  if [[ -n "$RAYVAULT_REMOTE_URL" ]]; then
+    echo "…or $RAYVAULT_REMOTE_URL | color=#dc2626"
+    echo "Check the Pi, and that Tailscale is on when you're away | size=12"
+  else
+    echo "Check the Pi, or that you're on the home network | size=12"
+  fi
   echo "---"
-  echo "Open dashboard | href=$RAYVAULT_URL"
+  echo "Open dashboard | href=${RAYVAULT_REMOTE_URL:-$RAYVAULT_URL}"
   echo "Refresh | refresh=true"
   exit 0
 fi
 
 jq -r \
-  --arg url "$RAYVAULT_URL" \
+  --arg url "$BASE" \
+  --arg via "$via" \
   --argjson offline "$offline" \
   --argjson showSolar "$([[ $SHOW_SOLAR == 1 ]] && echo true || echo false)" \
   --argjson now "$(date +%s)" '
@@ -146,6 +167,7 @@ def mono: "font=Menlo size=12";
   (if $hasInv then
      "\(row("Inverter link"; $o.inverter.link | words)) | \(mono) color=\(if $o.inverter.link == "connected" and ($o.inverter.stale | not) then green else amber end)"
    else empty end),
+  (if $via != "" then "\(row("Reached via"; $via)) | \(mono)" else empty end),
   "---",
   "Open dashboard | href=\($url)/ sfimage=safari",
   (if $hasInv then "Inverter settings | href=\($url)/inverter/ sfimage=slider.horizontal.3" else empty end),

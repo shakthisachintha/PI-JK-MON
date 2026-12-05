@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import os
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import MISSING, dataclass, field, fields
 from pathlib import Path
+
+from .netaccess import parse_networks
 
 DEFAULT_CONFIG_PATH = Path("/etc/ray-vault/config.toml")
 ENV_PREFIX = "RAYVAULT_"
@@ -60,11 +62,27 @@ class InverterConfig:
     password: str = ""  # entered (E203) before each settings write; test with inverter-unlock-test
 
 
+# Home networks (private IPv4 and IPv6 ranges, link-local) and Tailscale (100.64.0.0/10; its IPv6 range is
+# inside fc00::/7). Requests from anywhere else are read-only.
+DEFAULT_ALLOW_FROM = [
+    "127.0.0.0/8",
+    "::1/128",
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "169.254.0.0/16",
+    "fc00::/7",
+    "fe80::/10",
+    "100.64.0.0/10",
+]
+
+
 @dataclass
 class ControlConfig:
     pin: str = ""  # empty = inverter settings are read-only
     max_failures: int = 5  # wrong PINs within lockout_s from one client ...
     lockout_s: float = 600  # ... lock that client out for this long
+    allow_from: list[str] = field(default_factory=lambda: list(DEFAULT_ALLOW_FROM))  # who may change settings
 
 
 @dataclass
@@ -99,6 +117,12 @@ LEGACY_KEYS = {
 
 
 def _coerce(name: str, value, typ: type):
+    if typ is list:  # TOML array, or a comma-separated string from the environment
+        if isinstance(value, str):
+            value = [v for v in (x.strip() for x in value.split(",")) if v]
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise ConfigError(f"invalid value for {name!r}: expected a list of strings")
+        return list(value)
     try:
         if typ is bool:
             if isinstance(value, bool):
@@ -170,7 +194,7 @@ def load_config(path: str | os.PathLike | None, env: dict[str, str] | None = Non
         if unknown:
             raise ConfigError(f"unknown key(s) in [{sec}]: {', '.join(sorted(unknown))}")
         for name, f in known.items():
-            typ = type(f.default)
+            typ = type(f.default if f.default_factory is MISSING else f.default_factory())
             dotted = f"{sec}.{name}"
             if name in raw[sec]:
                 setattr(obj, name, _coerce(dotted, raw[sec][name], typ))
@@ -188,4 +212,8 @@ def load_config(path: str | os.PathLike | None, env: dict[str, str] | None = Non
         raise ConfigError("storage.sample_interval_s must be > 0")
     if cfg.inverter.enabled and not cfg.inverter.port:
         raise ConfigError("inverter.port is required when the inverter is enabled")
+    try:
+        parse_networks(cfg.control.allow_from)
+    except ValueError as e:
+        raise ConfigError(f"control.allow_from: {e}") from None
     return cfg, explicit

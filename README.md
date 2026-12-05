@@ -156,6 +156,40 @@ write the HF protocol documents. Single-register writes (06H) to the battery set
 "permission denied" on an HF2430. If a firmware rejects 10H as unknown, Ray Vault falls back to 06H. Every change is logged as an `inverter_setting` event with
 old → new and the client address; changes made on the inverter's own keypad show up as `settings_changed`.
 
+## Automation rules
+
+The **Rules** page runs inverter settings on a schedule. A rule has a time window and days, an optional start
+condition and stop condition (battery SOC, battery voltage, solar power, load power or grid voltage), and the settings
+to apply while it's active: output priority, charger priority, grid/max charge current and the SOC cut-offs. Battery
+protection voltages are never automated. It runs inside the service (checked every 30 s) and uses the Pi's local
+time, so set the Pi's timezone: `sudo timedatectl set-timezone Asia/Colombo && sudo systemctl restart ray-vault`.
+The System page shows the Pi's clock, and the System and Rules pages warn when its timezone differs from the
+browser's. Conditions on battery SOC use the BMS only (a reading up to 2 min old still counts). The inverter's SOC is
+a voltage estimate that jumps when the load moves to mains, so a rule using it would switch itself off.
+
+- **Starts** when the window is open and the start condition holds. **Ends** when the stop condition holds, the
+  window ends (only if "Also stop when the window ends" is ticked), or after `max_minutes`. Then the previous values are
+  put back. A rule that ran out of time doesn't start again in the same window.
+- **New rules are dry runs:** they only log `rule_dry_run` events until you press Go live.
+- **Anti-flap:** a rule stays on for at least 5 min and waits 10 min before starting again. Start and stop conditions
+  can't overlap.
+- **You win:** if you change a setting a rule is holding, the rule restores what it changed except that setting and
+  steps back for the rest of its window. It never overwrites a value it didn't set.
+- **No fights:** two rules never hold the same setting; the higher priority goes first, and the other waits.
+- **Restarts and outages:** state is in SQLite, so an active rule is picked up after a restart. If the inverter is
+  offline when a rule ends, the restore waits (`restoring`) and is retried.
+- Every write goes through the same checks as manual changes and is logged as `inverter_setting … (by rule:Name)`.
+  Rules can't write when the config has no control PIN, and creating, editing or deleting them needs the PIN.
+
+Templates:
+
+- **Evening reserve:** 17:00–19:00. If SOC < 50 %, set output UTI and charger SNU so mains charges the battery and
+  carries the load. Stops at SOC ≥ 52 % or after 4 h, so a start at 18:55 can keep charging past 19:00.
+- **SOC floor:** all day. If SOC < 20 %, set output UTI until SOC ≥ 35 %.
+
+The SRNE only charges from mains while the load is on mains, so a grid-charging rule needs output UTI *and* charger
+CUB or SNU.
+
 ## Link recovery
 
 **BMS (BLE)**, driven by the time since the last cell-data frame:
@@ -178,6 +212,34 @@ does the service exit (code 75); systemd then restarts bluetoothd and the servic
 (`inverter_no_response`); a missing adapter (`inverter_port_missing`) is retried with backoff. Using the
 `/dev/serial/by-id/` path means re-plugging the adapter just works.
 
+## Remote access (Tailscale)
+
+The dashboard is only on the home network. To use it away from home, put the Pi on
+[Tailscale](https://tailscale.com), a private network of your own devices: nothing is opened on the router, and
+only devices logged in to your account can reach the Pi. Don't port-forward 8080.
+
+1. Deploy, then on the Pi run `sudo ./deploy/tailscale.sh` (in `~/ray-vault`). It installs Tailscale, prints a
+   login link the first time, and serves the dashboard at `https://<pi>.<tailnet>.ts.net` via `tailscale serve`.
+   If it asks you to enable HTTPS certificates, enable them in the admin console and run it again.
+2. Install Tailscale on the iPhone and Mac and sign in with the same account. On the iPhone, turn on
+   **VPN On Demand** so it connects by itself when you leave home Wi-Fi.
+3. In the Tailscale admin console, disable key expiry for the Pi and turn on two-factor login for the account.
+   Never turn on Funnel for the Pi (that makes it public; the script warns if it's on).
+
+**Who can change settings.** `[control] allow_from` lists the addresses that may change inverter settings and rules
+(with the PIN). The default is the home network's private ranges plus Tailscale's. Requests from anywhere else are
+read-only even with the right PIN, and are refused before the PIN check, so they don't count towards the lockout.
+Behind `tailscale serve` (a proxy on the Pi), the service takes the real device address from `X-Forwarded-For`,
+which it only trusts from localhost. So the allowlist, the per-device PIN lockout and the audit log all see the
+phone's Tailscale address. The dashboard shows which address it saw when it's read-only.
+
+**Widgets** try the home address first (short timeout), then the Tailscale one:
+
+- SwiftBar: set `RAYVAULT_REMOTE_URL` (next to `RAYVAULT_URL`) to `https://<pi>.<tailnet>.ts.net`. The menu shows
+  "Reached via".
+- Scriptable: set the widget parameter to both URLs, home first:
+  `http://raspberryss.local:8080 https://<pi>.<tailnet>.ts.net`. The status line says "remote" when it used Tailscale.
+
 ## API
 
 Interactive docs at `/docs`. Bad parameters return `400 {"error": "..."}`.
@@ -187,13 +249,15 @@ Interactive docs at `/docs`. Bad parameters return `400 {"error": "..."}`.
 | `GET /api/overview` | SOC, solar/load/grid/battery power, inverter state and priorities, both links (used by the widgets) |
 | `GET /api/health` | `status` is `degraded` if any enabled device is stale or the DB isn't writable |
 | `GET /api/system` | Pi health (CPU temp, under-voltage, CPU, memory, storage, WiFi) and both links |
-| `GET /api/events?limit&from&to&source` | Newest first; `source` = `bms`, `inverter` or `system` |
+| `GET /api/events?limit&from&to&source` | Newest first; `source` = `bms`, `inverter`, `system` or `rules` |
 | `GET /api/bms/{current,settings,device,link}` | Latest BMS state (old `/api/current` etc. still work) |
 | `GET /api/bms/history`, `/history/cells`, `/export.csv` | Downsampled series / per-cell series / raw CSV (≤ 31 days) |
 | `GET /api/inverter/{current,device,link}` | Latest inverter state |
 | `GET /api/inverter/settings` | All settings with values and schema (range, step, options, danger) |
 | `POST /api/inverter/settings/{key}` | `{"value": …, "confirm": bool}` with header `X-Control-Pin` → `{key, old, new}` |
 | `GET /api/inverter/history`, `/export.csv` | Same semantics as the BMS endpoints |
+| `GET /api/rules` | Rules with live state, templates and the allowed actions/metrics |
+| `POST /api/rules`, `PUT/DELETE /api/rules/{id}` | Create / replace / delete a rule (header `X-Control-Pin`); deleting an active rule restores first |
 
 ## Widgets
 
@@ -201,7 +265,8 @@ Both widgets read `/api/overview` (one small request) and keep showing the last 
 Pi can't be reached.
 
 **iPhone (Scriptable):** [widgets/scriptable-jkbms.js](widgets/scriptable-jkbms.js). Paste it into a new Scriptable
-script, add a Scriptable widget and set its *Parameter* to your dashboard URL.
+script, add a Scriptable widget and set its *Parameter* to your dashboard URL (or the home and Tailscale URLs,
+separated by a space; see [Remote access](#remote-access-tailscale)).
 
 | Size | Shows |
 |---|---|
@@ -213,7 +278,8 @@ script, add a Scriptable widget and set its *Parameter* to your dashboard URL.
 battery power and, while the panels produce, solar power (`SHOW_SOLAR=0` hides it). The dropdown lists battery,
 solar, load, grid, the inverter state and both priorities, a *Battery details* submenu (cells, temperatures,
 switches) and both links, with shortcuts to the dashboard and the inverter settings. Needs only `curl` and `jq`
-(built into macOS 15+). Set `RAYVAULT_URL` at the top; the `10s` in the filename is the refresh interval.
+(built into macOS 15+). Set `RAYVAULT_URL` (and optionally `RAYVAULT_REMOTE_URL`) at the top; the `10s` in the filename is the refresh
+interval.
 
 ## Notes
 

@@ -50,3 +50,6 @@ password = ""
 pin = ""
 max_failures = 5         # wrong PINs from one client within lockout_s ...
 lockout_s = 600          # ... lock that client out for this long
+# Addresses allowed to change settings and rules (with the PIN). Anything else is read-only. The default is
+# the home network (private ranges) plus Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48). Narrow it if you like:
+# allow_from = ["192.168.1.0/24", "100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.1"]

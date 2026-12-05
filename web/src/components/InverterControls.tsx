@@ -4,26 +4,11 @@ import { useEffect, useState } from "react";
 
 import { ApiError, type InverterSettings, type SettingItem } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
+import { storedPin, storePin } from "@/lib/pin";
 import { useInverterSettings, useSetInverterSetting } from "@/lib/queries";
 
 import { Banner, buttonClass, Card, cx, Dialog, inputClass, primaryButtonClass, SectionHead } from "./ui";
-
-const PIN_KEY = "ray-vault-control-pin"; // sessionStorage: forgotten when the tab closes
-
-function storedPin(): string | null {
-  try {
-    return sessionStorage.getItem(PIN_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function storePin(pin: string | null) {
-  try {
-    if (pin) sessionStorage.setItem(PIN_KEY, pin);
-    else sessionStorage.removeItem(PIN_KEY);
-  } catch {}
-}
+import { ReadOnlyNote, readOnlyTitle } from "./ReadOnly";
 
 export function keypadNo(n: number): string {
   return `[${String(n).padStart(2, "0")}]`;
@@ -227,7 +212,11 @@ function ConfirmDialog({
   };
 
   return (
-    <Dialog open title={`Change ${item.keypad != null ? `${keypadNo(item.keypad)} ` : ""}${item.label.toLowerCase()}?`} onClose={() => !mutation.isPending && onClose()}>
+    <Dialog
+      open
+      title={`Change ${item.keypad != null ? `${keypadNo(item.keypad)} ` : ""}${item.label.toLowerCase()}?`}
+      onClose={() => !mutation.isPending && onClose()}
+    >
       <form
         className="flex flex-col gap-3"
         onSubmit={(e) => {
@@ -319,7 +308,7 @@ export function InverterControls() {
               {!data.writable ? (
                 <span
                   className="rounded-full border border-border bg-surface-2 px-2 py-0.5 font-semibold"
-                  title="Set [control] pin in the config to allow changes"
+                  title={readOnlyTitle(data.read_only_reason)}
                 >
                   Read-only
                 </span>
@@ -348,7 +337,7 @@ export function InverterControls() {
       ) : null}
       {data && !data.writable ? (
         <p className="mb-3 text-xs text-muted">
-          Changes are disabled. Set <code>pin</code> under <code>[control]</code> in the config to enable them.
+          <ReadOnlyNote reason={data.read_only_reason} client={data.client} what="Inverter settings" />
         </p>
       ) : null}
       {notice ? (
@@ -379,8 +368,8 @@ export function InverterControls() {
               <h3 className="mb-1 text-sm font-semibold">Keypad only</h3>
               <p className="mb-2 text-xs text-muted">
                 In the inverter&apos;s setup menu but not available over Modbus. Numbers in brackets match the
-                inverter&apos;s display and its user manual; <span className="font-mono">—</span> marks settings
-                that exist only over Modbus.
+                inverter&apos;s display and its user manual; <span className="font-mono">—</span> marks settings that
+                exist only over Modbus.
               </p>
               {data.keypad_only.map((k) => (
                 <div key={k.keypad} className="border-b border-border py-2 last:border-0">

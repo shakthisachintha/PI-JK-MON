@@ -5,13 +5,13 @@ from __future__ import annotations
 from fastapi import APIRouter, Query
 
 from .. import __version__
-from ..core.clock import now_ms
+from ..core.clock import local_clock, now_ms
 from ..core.store import QueryError
 from .common import AppContext, parse_time
 from .routes_bms import bms_current, rssi_quality
 from .routes_inverter import inverter_current
 
-EVENT_SOURCES = ("bms", "inverter", "system")
+EVENT_SOURCES = ("bms", "inverter", "system", "rules")
 
 
 PRIORITY_KEYS = ("output_priority", "charge_priority")
@@ -32,6 +32,31 @@ def priorities(ctx: AppContext) -> dict:
         if value is not None:
             out[key] = {"value": value, "label": dict(spec.options).get(value, str(value))}
     return out
+
+
+RULE_BMS_MAX_AGE_S = 120  # SOC changes slowly: rules ride out short BMS dropouts on the last reading
+
+
+def rule_metrics(ctx: AppContext) -> dict:
+    """Live values the automation rules test, None where the data is missing or too old.
+
+    SOC comes only from the BMS (coulomb counting). The inverter's SOC is estimated from battery voltage, which
+    sags under load and recovers once a rule moves the load to mains: a rule using it would switch itself off.
+    Battery voltage falls back to the inverter's measurement.
+    """
+    b = bms_current(ctx)
+    i = inverter_current(ctx)
+    bms_age = b.get("age_s")
+    bms_recent = ctx.bms is not None and bms_age is not None and bms_age <= RULE_BMS_MAX_AGE_S
+    inv_ok = ctx.inverter is not None and not i["stale"] and i["link"] == "connected"
+    voltage = b.get("voltage") if bms_recent and b.get("voltage") is not None else None
+    if voltage is None and inv_ok:
+        voltage = i.get("battery_voltage")
+    return {
+        "soc": b.get("soc") if bms_recent else None,
+        "battery_voltage": voltage,
+        **{k: i.get(k) if inv_ok else None for k in ("pv_power", "load_power", "grid_voltage")},
+    }
 
 
 def make_router(ctx: AppContext) -> APIRouter:
@@ -63,7 +88,7 @@ def make_router(ctx: AppContext) -> APIRouter:
     @r.get("/system")
     def system():
         """Raspberry Pi health and link diagnostics for both devices."""
-        out: dict = {"host": ctx.monitor.read(), "ble": None, "inverter": None}
+        out: dict = {"host": ctx.monitor.read(), "clock": local_clock(), "ble": None, "inverter": None}
         if ctx.bms is not None:
             st = ctx.bms.state
             b = st.ble

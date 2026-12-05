@@ -4,11 +4,19 @@
 //   1. Install "Scriptable" from the App Store, create a new script and paste this file into it.
 //   2. Add a Scriptable widget (small, medium, or lock-screen rectangular/circular) to your screen.
 //   3. Long-press the widget → Edit Widget → Script: this script.
-//      Parameter: your dashboard URL, e.g. http://raspberryss.local:8080 (or set DEFAULT_URL below).
-//   Tapping the widget opens the dashboard.
+//      Parameter: the dashboard URLs to try, in order, separated by a space: the home one first, then the
+//      Tailscale one, e.g.
+//        http://raspberryss.local:8080 https://raspberryss.your-tailnet.ts.net
+//      (or set HOME_URL and REMOTE_URL below and leave the parameter empty).
+//   Tapping the widget opens the dashboard at whichever address answered.
+//   Away from home the Tailscale app must be connected (turn on "VPN On Demand" in it to make that automatic).
 
-const DEFAULT_URL = "http://raspberryss.local:8080";
-const BASE = ((args.widgetParameter || DEFAULT_URL) + "").trim().replace(/\/+$/, "");
+const HOME_URL = "http://raspberryss.local:8080";
+const REMOTE_URL = ""; // e.g. "https://raspberryss.your-tailnet.ts.net"
+const URLS = ((args.widgetParameter || `${HOME_URL} ${REMOTE_URL}`) + "")
+  .split(/[\s,]+/)
+  .map((u) => u.trim().replace(/\/+$/, ""))
+  .filter(Boolean);
 const CACHE = "ray-vault-widget-cache.json";
 
 const C = {
@@ -29,20 +37,30 @@ const C = {
 const fm = FileManager.local();
 const cachePath = fm.joinPath(fm.cacheDirectory(), CACHE);
 
+async function fetchOverview(base, timeout) {
+  const req = new Request(`${base}/api/overview`);
+  req.timeoutInterval = timeout;
+  const o = await req.loadJSON();
+  if (req.response.statusCode !== 200 || !o.bms) throw new Error(`HTTP ${req.response.statusCode}`);
+  return o;
+}
+
 async function load() {
-  try {
-    const req = new Request(`${BASE}/api/overview`);
-    req.timeoutInterval = 8;
-    const o = await req.loadJSON();
-    if (req.response.statusCode !== 200 || !o.bms) throw new Error(`HTTP ${req.response.statusCode}`);
-    const r = { o, fetched: Date.now(), offline: false };
-    fm.writeString(cachePath, JSON.stringify(r));
-    return r;
-  } catch (e) {
-    // Away from home WiFi (or Pi down): show the last values we saw.
-    if (fm.fileExists(cachePath)) return { ...JSON.parse(fm.readString(cachePath)), offline: true };
-    return { o: null, fetched: null, offline: true };
+  // Home address first with a short timeout, then the Tailscale one. iOS gives a widget ~30 s in total.
+  for (const [i, base] of URLS.entries()) {
+    try {
+      const o = await fetchOverview(base, i === 0 && URLS.length > 1 ? 4 : 8);
+      const r = { o, fetched: Date.now(), offline: false, base, remote: i > 0 };
+      fm.writeString(cachePath, JSON.stringify(r));
+      return r;
+    } catch (e) {
+      // try the next address
+    }
   }
+  // Pi down, or away from home without Tailscale: show the last values we saw.
+  const base = URLS[URLS.length - 1] || HOME_URL;
+  if (fm.fileExists(cachePath)) return { ...JSON.parse(fm.readString(cachePath)), offline: true, base };
+  return { o: null, fetched: null, offline: true, base };
 }
 
 // --- helpers ------------------------------------------------------------------
@@ -87,7 +105,8 @@ function statusLine(r) {
   if (hasInverter(o) && o.inverter.link !== "connected")
     return { text: `Inverter ${o.inverter.link.replace("_", " ")}`, color: C.warn };
   const t = new Date(o.ts);
-  return { text: `${t.getHours()}:${String(t.getMinutes()).padStart(2, "0")}`, color: C.muted };
+  const time = `${t.getHours()}:${String(t.getMinutes()).padStart(2, "0")}`;
+  return { text: r.remote ? `${time} · remote` : time, color: C.muted };
 }
 
 function bar(width, height, fraction, color) {
@@ -229,7 +248,7 @@ function lockCircle(w, r) {
 
 const r = await load();
 const w = new ListWidget();
-w.url = BASE + "/";
+w.url = r.base + "/";
 w.refreshAfterDate = new Date(Date.now() + 5 * 60 * 1000); // iOS treats this as a hint
 
 const family = config.widgetFamily || "medium";

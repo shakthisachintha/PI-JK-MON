@@ -196,7 +196,26 @@ def _migration_2(c: sqlite3.Connection) -> None:
     )
 
 
-MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_migration_1, _migration_2]
+def _migration_3(c: sqlite3.Connection) -> None:
+    """Automation rules and their runtime state (so a restart can finish or undo what a rule changed)."""
+    _exec_script(
+        c,
+        """
+        CREATE TABLE rules (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          data        TEXT NOT NULL,
+          created_ts  INTEGER NOT NULL,
+          updated_ts  INTEGER NOT NULL
+        );
+        CREATE TABLE rule_state (
+          rule_id  INTEGER PRIMARY KEY,
+          data     TEXT NOT NULL
+        );
+        """,
+    )
+
+
+MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_migration_1, _migration_2, _migration_3]
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -348,6 +367,44 @@ class Store:
         with self.read() as r:
             row = r.execute("SELECT updated_ts, data FROM device_info WHERE source = ?", (source,)).fetchone()
         return (row["updated_ts"], json.loads(row["data"])) if row else None
+
+    # --- automation rules -----------------------------------------------------------
+
+    def rules(self) -> list[tuple[int, dict]]:
+        with self.read() as r:
+            rows = r.execute("SELECT id, data FROM rules ORDER BY id").fetchall()
+        return [(row["id"], json.loads(row["data"])) for row in rows]
+
+    def insert_rule(self, data: dict, ts: int) -> int:
+        data = {k: v for k, v in data.items() if k != "id"}
+        with self.tx() as w:
+            cur = w.execute(
+                "INSERT INTO rules (data, created_ts, updated_ts) VALUES (?, ?, ?)", (json.dumps(data), ts, ts)
+            )
+            return int(cur.lastrowid)
+
+    def update_rule(self, rule_id: int, data: dict, ts: int) -> None:
+        data = {k: v for k, v in data.items() if k != "id"}
+        with self.tx() as w:
+            w.execute("UPDATE rules SET data = ?, updated_ts = ? WHERE id = ?", (json.dumps(data), ts, rule_id))
+
+    def delete_rule(self, rule_id: int) -> None:
+        with self.tx() as w:
+            w.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+            w.execute("DELETE FROM rule_state WHERE rule_id = ?", (rule_id,))
+
+    def rule_states(self) -> dict[int, dict]:
+        with self.read() as r:
+            rows = r.execute("SELECT rule_id, data FROM rule_state").fetchall()
+        return {row["rule_id"]: json.loads(row["data"]) for row in rows}
+
+    def set_rule_state(self, rule_id: int, data: dict) -> None:
+        with self.tx() as w:
+            w.execute(
+                "INSERT INTO rule_state (rule_id, data) VALUES (?, ?) "
+                "ON CONFLICT(rule_id) DO UPDATE SET data = excluded.data",
+                (rule_id, json.dumps(data)),
+            )
 
     # --- maintenance --------------------------------------------------------------
 

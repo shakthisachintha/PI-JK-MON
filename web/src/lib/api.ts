@@ -69,7 +69,7 @@ export interface CellHistory {
   points: { ts: number; cells: (number | null)[] }[];
 }
 
-export type EventSource = "bms" | "inverter" | "system";
+export type EventSource = "bms" | "inverter" | "system" | "rules";
 
 export interface BmsEvent {
   id: number;
@@ -101,7 +101,15 @@ export interface PowerFlags {
   soft_temp_limit_occurred?: boolean;
 }
 
+/** The Pi's local clock: rules are scheduled in this time. */
+export interface PiClock {
+  now: string; // "YYYY-MM-DD HH:MM"
+  timezone: string; // e.g. "Asia/Colombo"
+  utc_offset_min: number;
+}
+
 export interface SystemInfo {
+  clock: PiClock;
   host: {
     hostname: string;
     model: string | null;
@@ -110,12 +118,22 @@ export interface SystemInfo {
     cpu_percent: number | null;
     cpu_count: number | null;
     load: number[] | null;
-    memory: { total_mb: number; used_mb: number; available_mb: number; percent: number; swap_used_mb: number } | null;
+    memory: {
+      total_mb: number;
+      used_mb: number;
+      available_mb: number;
+      percent: number;
+      swap_used_mb: number;
+    } | null;
     disk: { total_gb: number; free_gb: number; percent: number } | null;
     db_size_mb: number | null;
     power: PowerFlags | null;
     core_volts: number | null;
-    wifi: { interface: string; link_quality: number; signal_dbm: number } | null;
+    wifi: {
+      interface: string;
+      link_quality: number;
+      signal_dbm: number;
+    } | null;
     process_rss_mb: number | null;
   };
   ble: {
@@ -125,22 +143,26 @@ export interface SystemInfo {
     rssi_source: "connection" | "scan" | null;
     rssi_age_s: number | null;
     recovery_stage:
-      | "ok"
-      | "rerequesting"
-      | "reconnecting"
-      | "adapter_reset"
-      | "chip_reset"
-      | "bluetoothd_restart"
-      | "rebooting";
+      "ok" | "rerequesting" | "reconnecting" | "adapter_reset" | "chip_reset" | "bluetoothd_restart" | "rebooting";
     adapter_resets: number;
     last_adapter_reset_ts: number | null;
-    counters: { frames_ok: number; crc_errors: number; reconnects: number; unknown_frames: number };
+    counters: {
+      frames_ok: number;
+      crc_errors: number;
+      reconnects: number;
+      unknown_frames: number;
+    };
   } | null;
   inverter: {
     link: InverterLink;
     last_error: string | null;
     port: string | null;
-    counters: { polls_ok: number; polls_failed: number; reopens: number; writes: number };
+    counters: {
+      polls_ok: number;
+      polls_failed: number;
+      reopens: number;
+      writes: number;
+    };
   } | null;
 }
 
@@ -217,8 +239,14 @@ export interface SettingItem {
   step?: number;
 }
 
+/** Why changes are disabled for this browser: no PIN configured, or not on the home network / Tailscale. */
+export type ReadOnlyReason = "no_pin" | "address" | null;
+
 export interface InverterSettings {
   writable: boolean;
+  read_only_reason: ReadOnlyReason;
+  /** This browser's address as the Pi sees it. */
+  client: string | null;
   connected: boolean;
   read_ts: number | null;
   system_voltage: number | null;
@@ -278,7 +306,10 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit, params?: Record<string, string | number>): Promise<T> {
   const qs = params ? "?" + new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString() : "";
-  const res = await fetch(`${API_BASE}${path}${qs}`, { cache: "no-store", ...init });
+  const res = await fetch(`${API_BASE}${path}${qs}`, {
+    cache: "no-store",
+    ...init,
+  });
   if (!res.ok) {
     let msg = `${res.status} ${res.statusText}`;
     try {
@@ -292,11 +323,78 @@ async function request<T>(path: string, init?: RequestInit, params?: Record<stri
 
 const get = <T>(path: string, params?: Record<string, string | number>) => request<T>(path, undefined, params);
 
+const send = <T>(method: string, path: string, pin: string, body?: unknown) =>
+  request<T>(path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Control-Pin": pin },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+// --- automation rules ---
+
+export type RuleOp = "<" | "<=" | ">" | ">=";
+
+export interface RuleCondition {
+  metric: string;
+  op: RuleOp;
+  value: number;
+}
+
+export interface RuleInput {
+  name: string;
+  window_start: string;
+  window_end: string;
+  days: number[];
+  start_when: RuleCondition | null;
+  stop_when: RuleCondition | null;
+  stop_at_window_end: boolean;
+  max_minutes: number;
+  actions: Record<string, number>;
+  priority: number;
+  enabled: boolean;
+  dry_run: boolean;
+}
+
+export interface RuleState {
+  status: "idle" | "active" | "dry_run" | "restoring";
+  since: number | null;
+  window: string | null;
+  applied: Record<string, number>;
+  saved: Record<string, number>;
+  note: string | null;
+  last_end: number | null;
+}
+
+export interface Rule extends RuleInput {
+  id: number;
+  window_open: boolean;
+  state: RuleState;
+}
+
+export interface RulesResponse {
+  now: string;
+  timezone: string;
+  utc_offset_min: number;
+  writable: boolean;
+  read_only_reason: ReadOnlyReason;
+  client: string | null;
+  rules: Rule[];
+  invalid: { id: number; error: string }[];
+  templates: { id: string; title: string; summary: string; rule: RuleInput }[];
+  metrics: { key: string; label: string; unit: string }[];
+  actions: SettingItem[];
+  timing: { tick_s: number; min_active_s: number; min_idle_s: number };
+}
+
 export const HISTORY_FIELDS = "voltage,current,power,soc,temp_t1,temp_t2,temp_mos,delta_cell_voltage";
 export const INVERTER_HISTORY_FIELDS =
   "pv_power,load_power,battery_power,soc,battery_voltage,grid_voltage,grid_frequency,temp_dcdc,temp_dcac,temp_ambient";
 
 export const api = {
+  rules: () => get<RulesResponse>("/api/rules"),
+  createRule: (rule: RuleInput, pin: string) => send<Rule>("POST", "/api/rules", pin, rule),
+  updateRule: (id: number, rule: RuleInput, pin: string) => send<Rule>("PUT", `/api/rules/${id}`, pin, rule),
+  deleteRule: (id: number, pin: string) => send<{ deleted: number }>("DELETE", `/api/rules/${id}`, pin),
   current: () => get<Current>("/api/bms/current"),
   settings: () => get<SettingsResponse>("/api/bms/settings"),
   device: () => get<DeviceResponse>("/api/bms/device"),
@@ -306,10 +404,18 @@ export const api = {
   overview: () => get<Overview>("/api/overview"),
   inverterCurrent: () => get<InverterCurrent>("/api/inverter/current"),
   inverterDevice: () =>
-    get<{ ts: number | null; device: Record<string, string | number | null> | null }>("/api/inverter/device"),
+    get<{
+      ts: number | null;
+      device: Record<string, string | number | null> | null;
+    }>("/api/inverter/device"),
   inverterSettings: () => get<InverterSettings>("/api/inverter/settings"),
   inverterHistory: (from: number, to: number, maxPoints = 600) =>
-    get<InverterHistory>("/api/inverter/history", { from, to, fields: INVERTER_HISTORY_FIELDS, max_points: maxPoints }),
+    get<InverterHistory>("/api/inverter/history", {
+      from,
+      to,
+      fields: INVERTER_HISTORY_FIELDS,
+      max_points: maxPoints,
+    }),
   setInverterSetting: (key: string, value: number, pin: string, confirm = false) =>
     request<SettingWriteResult>(`/api/inverter/settings/${encodeURIComponent(key)}`, {
       method: "POST",
@@ -318,8 +424,17 @@ export const api = {
     }),
   inverterExportUrl: (from: number, to: number) => `${API_BASE}/api/inverter/export.csv?from=${from}&to=${to}`,
   history: (from: number, to: number, maxPoints = 600) =>
-    get<History>("/api/bms/history", { from, to, fields: HISTORY_FIELDS, max_points: maxPoints }),
+    get<History>("/api/bms/history", {
+      from,
+      to,
+      fields: HISTORY_FIELDS,
+      max_points: maxPoints,
+    }),
   cellHistory: (from: number, to: number, maxPoints = 400) =>
-    get<CellHistory>("/api/bms/history/cells", { from, to, max_points: maxPoints }),
+    get<CellHistory>("/api/bms/history/cells", {
+      from,
+      to,
+      max_points: maxPoints,
+    }),
   exportUrl: (from: number, to: number) => `${API_BASE}/api/bms/export.csv?from=${from}&to=${to}`,
 };

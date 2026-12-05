@@ -6,6 +6,7 @@ import { useSystem } from "@/lib/queries";
 
 import { SignalBars } from "./SignalBars";
 import { Card, SectionHead, Tile as Stat, TileGrid, type Tone } from "./ui";
+import { clockMismatch, fmtOffset, PiClockWarning } from "./PiClock";
 
 type BleInfo = NonNullable<SystemInfo["ble"]>;
 type InverterInfo = NonNullable<SystemInfo["inverter"]>;
@@ -76,7 +77,22 @@ export function SystemPanel() {
             : "Loading…"}
         </span>
       </SectionHead>
+      {sys?.clock && clockMismatch(sys.clock) ? (
+        <div className="mb-3">
+          <PiClockWarning clock={sys.clock} />
+        </div>
+      ) : null}
       <TileGrid label="Raspberry Pi and link health">
+        <Stat
+          label="Pi clock"
+          value={sys?.clock ? sys.clock.now.slice(11) : "–"}
+          tone={sys?.clock && clockMismatch(sys.clock) ? "warn" : ""}
+          sub={
+            sys?.clock
+              ? `${sys.clock.now.slice(0, 10)} · ${sys.clock.timezone} (${fmtOffset(sys.clock.utc_offset_min)})`
+              : undefined
+          }
+        />
         <Stat
           label="BMS signal"
           value={

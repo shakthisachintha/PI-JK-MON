@@ -18,6 +18,7 @@ from ray_vault.inverter.fake import FakeBus
 from ray_vault.inverter.profiles import hf
 
 PIN = "2468"
+LAN_CLIENT = "192.168.1.20"  # requests come from a phone on the home network
 
 
 @dataclass
@@ -37,7 +38,7 @@ class Env:
         return self.ctx.inverter
 
 
-def make_env(tmp_path, pin: str = PIN) -> Env:
+def make_env(tmp_path, pin: str = PIN, client: str = LAN_CLIENT) -> Env:
     cfg = Config()
     cfg.storage.db_path = str(tmp_path / "api.db")
     cfg.control.pin = pin
@@ -52,8 +53,9 @@ def make_env(tmp_path, pin: str = PIN) -> Env:
         s = state.latest_settings
         return BmsLimits(s["cell_count"], s["cell_ovp"], s["cell_uvp"]) if s else None
 
-    ctx.controller = Controller(ctx.inverter, PinGuard(pin, cfg.control.max_failures, cfg.control.lockout_s), limits)
-    return Env(cfg, store, writer, ctx, TestClient(create_app(ctx, static_dir=None)))
+    guard = PinGuard(pin, cfg.control.max_failures, cfg.control.lockout_s, allow_from=cfg.control.allow_from)
+    ctx.controller = Controller(ctx.inverter, guard, limits)
+    return Env(cfg, store, writer, ctx, TestClient(create_app(ctx, static_dir=None), client=(client, 50000)))
 
 
 @pytest.fixture

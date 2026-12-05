@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from .. import __version__
 from ..core.store import QueryError
 from ..inverter.controls import ControlError
-from . import routes_bms, routes_inverter, routes_system
+from . import routes_bms, routes_inverter, routes_rules, routes_system
 from .common import AppContext
 
 STATIC_DIR = Path(__file__).parent.parent / "static"
@@ -23,7 +23,9 @@ def create_app(ctx: AppContext, static_dir: Path | None = STATIC_DIR) -> FastAPI
     app = FastAPI(title="Ray Vault", version=__version__)
     app.state.ctx = ctx
     # LAN-only service. Writes are protected by the control PIN, not by CORS.
-    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"], allow_headers=["*"])
+    app.add_middleware(
+        CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"]
+    )
 
     @app.exception_handler(QueryError)
     async def _query_error(_req: Request, exc: QueryError):
@@ -43,6 +45,7 @@ def create_app(ctx: AppContext, static_dir: Path | None = STATIC_DIR) -> FastAPI
     app.include_router(routes_bms.make_router(ctx), prefix="/api", include_in_schema=False)
     app.include_router(routes_inverter.make_router(ctx))
     app.include_router(routes_system.make_router(ctx))
+    app.include_router(routes_rules.make_router(ctx))
 
     if static_dir is not None and (static_dir / "index.html").is_file():
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")

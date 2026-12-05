@@ -151,8 +151,15 @@ def build(cfg: Config, args: argparse.Namespace, store: Store, writer: Backgroun
                 return None
             return BmsLimits(int(s["cell_count"]), float(s["cell_ovp"]), float(s["cell_uvp"]))
 
-        guard = PinGuard(cfg.control.pin, cfg.control.max_failures, cfg.control.lockout_s)
+        guard = PinGuard(
+            cfg.control.pin, cfg.control.max_failures, cfg.control.lockout_s, allow_from=cfg.control.allow_from
+        )
         ctx.controller = Controller(ctx.inverter, guard, bms_limits)
+
+        from .api.routes_system import rule_metrics
+        from .rules.engine import RulesEngine
+
+        ctx.rules = RulesEngine(store, writer, ctx.controller, lambda: rule_metrics(ctx))
     return ctx
 
 
@@ -201,10 +208,21 @@ async def amain(args: argparse.Namespace) -> int:
         log.info("inverter settings are read-only (no [control] pin configured)")
 
     devices = [d for d in (ctx.bms, ctx.inverter) if d is not None]
-    service = Service(cfg, store, writer, devices)
+    jobs = {"rules": ctx.rules.run} if ctx.rules is not None else {}
+    service = Service(cfg, store, writer, devices, jobs)
     app = create_app(ctx)
     server = uvicorn.Server(
-        uvicorn.Config(app, host=cfg.http.host, port=cfg.http.port, log_level=cfg.log_level.lower(), access_log=False)
+        uvicorn.Config(
+            app,
+            host=cfg.http.host,
+            port=cfg.http.port,
+            log_level=cfg.log_level.lower(),
+            access_log=False,
+            # `tailscale serve` proxies from localhost and sends the real client in X-Forwarded-For; trust that
+            # header from localhost only, so the address allowlist and PIN lockout see the real device.
+            proxy_headers=True,
+            forwarded_allow_ips="127.0.0.1,::1",
+        )
     )
     watchdog = Watchdog(store)
 

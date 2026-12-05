@@ -2,7 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, type EventSource } from "./api";
+import { api, type EventSource, type RuleInput } from "./api";
 import { isLive, windowFor, type RangeSel } from "./range";
 
 // Poll intervals. React Query pauses them while the tab is hidden (see providers.tsx).
@@ -23,7 +23,35 @@ export const queryKeys = {
   settings: ["settings"] as const,
   device: ["device"] as const,
   history: (sel: RangeSel) => ["history", sel.key, sel.from ?? null, sel.to ?? null] as const,
+  rules: ["rules"] as const,
 };
+
+export function useRules() {
+  return useQuery({ queryKey: queryKeys.rules, queryFn: api.rules, refetchInterval: 10_000 });
+}
+
+export type RuleMutation =
+  | { kind: "create"; rule: RuleInput; pin: string }
+  | { kind: "update"; id: number; rule: RuleInput; pin: string }
+  | { kind: "delete"; id: number; pin: string };
+
+/** Create, update or delete a rule; refreshes rules, inverter settings (a rule may have restored some) and events. */
+export function useRuleMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: RuleMutation): Promise<unknown> =>
+      m.kind === "create"
+        ? api.createRule(m.rule, m.pin)
+        : m.kind === "update"
+          ? api.updateRule(m.id, m.rule, m.pin)
+          : api.deleteRule(m.id, m.pin),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.rules });
+      qc.invalidateQueries({ queryKey: queryKeys.inverterSettings });
+      qc.invalidateQueries({ queryKey: ["events"] });
+    },
+  });
+}
 
 export function useCurrent() {
   // No retry: a failed poll should show "cannot reach service" right away; the next poll retries anyway.

@@ -25,6 +25,11 @@ const EVENT_TONE: Record<string, string> = {
   adapter_reset: "text-warn",
   bluetoothd_restart: "text-warn",
   bt_chip_reset: "text-warn",
+  rule_started: "text-accent",
+  rule_ended: "text-accent",
+  rule_restored: "text-ok",
+  rule_failed: "text-bad",
+  rule_restore_failed: "text-bad",
   host_reboot: "text-bad",
   host_reboot_failed: "text-bad",
   cell_info_rerequest: "text-warn",
@@ -48,6 +53,7 @@ export function EventsTable({ limit = 20 }: { limit?: number }) {
             { value: "bms", label: "BMS" },
             { value: "inverter", label: "Inverter" },
             { value: "system", label: "System" },
+            { value: "rules", label: "Rules" },
           ]}
         />
       </SectionHead>

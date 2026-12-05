@@ -1,7 +1,8 @@
 """Changing inverter settings safely.
 
 Order of checks for a write (any failure stops it, nothing is sent to the inverter):
-  1. writes enabled (a PIN is configured) and the client isn't locked out
+  1. writes enabled (a PIN is configured), the client's address is in control.allow_from (home network or
+     Tailscale), and the client isn't locked out
   2. PIN correct (constant-time compare; repeated failures lock the client out)
   3. the setting exists in the profile and is writable
   4. value valid for the spec (enum option / range / step)
@@ -21,6 +22,8 @@ import time
 from collections import defaultdict, deque
 from dataclasses import dataclass
 
+from ..core.config import DEFAULT_ALLOW_FROM
+from ..core.netaccess import address_allowed, parse_networks
 from .bus import BusError
 from .driver import InverterDriver
 from .registers import SettingSpec
@@ -47,8 +50,16 @@ class BmsLimits:
 
 
 class PinGuard:
-    def __init__(self, pin: str, max_failures: int = 5, lockout_s: float = 600, clock=time.monotonic) -> None:
+    def __init__(
+        self,
+        pin: str,
+        max_failures: int = 5,
+        lockout_s: float = 600,
+        clock=time.monotonic,
+        allow_from: list[str] | None = None,
+    ) -> None:
         self.pin = pin
+        self.allow_from = parse_networks(DEFAULT_ALLOW_FROM if allow_from is None else allow_from)
         self.max_failures = max_failures
         self.lockout_s = lockout_s
         self.clock = clock
@@ -59,6 +70,18 @@ class PinGuard:
     def enabled(self) -> bool:
         return bool(self.pin)
 
+    def allowed(self, client: str) -> bool:
+        """May this address change settings at all (before the PIN)?"""
+        return address_allowed(client, self.allow_from)
+
+    def read_only_reason(self, client: str | None) -> str | None:
+        """Why this client can't change settings: "no_pin", "address", or None if it can (given the PIN)."""
+        if not self.enabled:
+            return "no_pin"
+        if client is not None and not self.allowed(client):
+            return "address"
+        return None
+
     def locked_for(self, client: str) -> float:
         """Seconds this client is still locked out (0 if not)."""
         return max(0.0, self._locked_until.get(client, 0) - self.clock())
@@ -66,6 +89,12 @@ class PinGuard:
     def check(self, client: str, pin: str | None) -> None:
         if not self.enabled:
             raise ControlError("inverter settings are read-only: set control.pin in the config to enable changes", 403)
+        if not self.allowed(client):
+            # Checked before the PIN, so guesses from outside never count towards (or reveal) anything.
+            log.warning("control: refused a change from %s (not in control.allow_from)", client)
+            raise ControlError(
+                f"changes are only accepted from the home network or Tailscale (this request came from {client})", 403
+            )
         if (left := self.locked_for(client)) > 0:
             raise ControlError(f"too many wrong PINs; try again in {math.ceil(left / 60)} min", 423)
         if pin is not None and hmac.compare_digest(pin.encode(), self.pin.encode()):
@@ -190,6 +219,13 @@ class Controller:
 
     async def apply(self, key: str, value, *, pin: str | None, client: str, confirm: bool = False) -> dict:
         self.guard.check(client, pin)
+        return await self.apply_trusted(key, value, client=client, confirm=confirm)
+
+    async def apply_trusted(self, key: str, value, *, client: str, confirm: bool = False) -> dict:
+        """Every check and the audit trail of apply(), without the PIN: for in-process callers (automation rules).
+        Still refused when no PIN is configured, so "read-only" means no writes from anywhere."""
+        if not self.guard.enabled:
+            raise ControlError("inverter settings are read-only: set control.pin in the config to enable changes", 403)
         d = self.driver
         try:
             spec = d.profile.setting(key)
@@ -225,8 +261,10 @@ class Controller:
         d.request_settings_refresh()
         return {"key": key, "old": old, "new": new}
 
-    def describe(self) -> dict:
-        """Settings with values and schema, grouped, for the UI."""
+    def describe(self, client: str | None = None) -> dict:
+        """Settings with values and schema, grouped, for the UI (as seen by `client`, if given)."""
+        read_only = self.guard.read_only_reason(client)
+        writable = read_only is None
         d = self.driver
         sv = d.system_voltage
         groups: dict[str, list] = {}
@@ -237,12 +275,14 @@ class Controller:
             if reason := unavailable.get(spec.key):
                 item["writable"] = False
                 item["unavailable"] = reason
-            elif spec.writable and not self.writable:
+            elif spec.writable and not writable:
                 item["writable"] = False
             groups.setdefault(spec.group, []).append(item)
         limits = self.bms_limits()
         return {
-            "writable": self.writable,
+            "writable": writable,
+            "read_only_reason": read_only,
+            "client": client,
             "connected": d.state.link == "connected",
             "read_ts": d.state.settings_ts,
             "system_voltage": sv,
