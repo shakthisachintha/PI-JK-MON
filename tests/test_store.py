@@ -100,7 +100,7 @@ def test_retention(store):
     store.add_event(now, "service_start")
     store.bms.rollup(now)
     assert store.bms.delete_raw_before(now - 30 * DAY_MS) == 3
-    store.apply_retention(now)
+    assert store.apply_retention(now) == {"events_deleted": 1}  # and never a VACUUM (it locked the DB for minutes)
     assert count(store, "samples") == 3
     assert count(store, "samples_1m") == 2  # rollups kept forever
     assert count(store, "events") == 2

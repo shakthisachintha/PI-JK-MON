@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import faulthandler
 import logging
 import sys
 from pathlib import Path
@@ -171,6 +172,9 @@ async def amain(args: argparse.Namespace) -> int:
         return 2
 
     logging.basicConfig(level=cfg.log_level, format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+    # If the service hangs, systemd's watchdog kills it with SIGABRT: dump every thread's stack to the journal
+    # first, so the log shows exactly where it was stuck.
+    faulthandler.enable(all_threads=True)
     logging.getLogger("bleak").setLevel(max(logging.INFO, logging.getLevelName(cfg.log_level)))
 
     if args.command in ("probe-inverter", "inverter-unlock-test"):

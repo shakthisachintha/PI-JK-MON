@@ -21,7 +21,6 @@ MINUTE_MS = 60_000
 HOUR_MS = 3_600_000
 DAY_MS = 86_400_000
 EVENTS_RETENTION_DAYS = 90
-VACUUM_INTERVAL_MS = 30 * DAY_MS
 
 
 class QueryError(ValueError):
@@ -413,19 +412,16 @@ class Store:
         return row["value"] if row else None
 
     def apply_retention(self, now_ms: int) -> dict:
-        """Delete old events, checkpoint the WAL, VACUUM at most monthly. Series retention is per TimeSeries."""
+        """Delete old events and checkpoint the WAL. Series retention is per TimeSeries.
+
+        No VACUUM: with 30-day raw retention the file reaches a steady size and SQLite reuses the freed pages.
+        VACUUM rewrote the whole database while holding the write lock; on a Pi 3 with a 300 MB database that took
+        minutes, the watchdog's database check failed, systemd killed the service mid-VACUUM, and the next start
+        tried again: a restart every ~80 s.
+        """
         events_cutoff = now_ms - EVENTS_RETENTION_DAYS * DAY_MS
         with self.tx() as w:
             events_deleted = w.execute("DELETE FROM events WHERE ts < ?", (events_cutoff,)).rowcount
-            last_vacuum = self._meta_get(w, "last_vacuum_ms")
-            if last_vacuum is None:
-                w.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_vacuum_ms', ?)", (str(now_ms),))
         with self._wlock:
             self._w.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            vacuumed = False
-            if last_vacuum is not None and now_ms - int(last_vacuum) >= VACUUM_INTERVAL_MS:
-                log.info("running VACUUM")
-                self._w.execute("VACUUM")
-                self._w.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_vacuum_ms', ?)", (str(now_ms),))
-                vacuumed = True
-        return {"events_deleted": events_deleted, "vacuumed": vacuumed}
+        return {"events_deleted": events_deleted}
