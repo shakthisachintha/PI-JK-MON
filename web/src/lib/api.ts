@@ -2,7 +2,15 @@
 
 export const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 
-export type LinkStatus = "scanning" | "connecting" | "connected" | "disconnected";
+export type LinkStatus = "scanning" | "connecting" | "connected" | "disconnected" | "paused";
+
+/** The BMS link can be paused so the JK app can connect (the BMS accepts one Bluetooth connection at a time). */
+export interface BmsPause {
+  paused: boolean;
+  paused_until: number | null; // UTC epoch ms; the link comes back by itself then
+  paused_by: string | null;
+  max_minutes: number;
+}
 
 export interface Current {
   ts: number | null;
@@ -146,6 +154,10 @@ export interface SystemInfo {
       "ok" | "rerequesting" | "reconnecting" | "adapter_reset" | "chip_reset" | "bluetoothd_restart" | "rebooting";
     adapter_resets: number;
     last_adapter_reset_ts: number | null;
+    paused: boolean;
+    paused_until: number | null;
+    paused_by: string | null;
+    max_minutes: number;
     counters: {
       frames_ok: number;
       crc_errors: number;
@@ -399,6 +411,8 @@ export const api = {
   settings: () => get<SettingsResponse>("/api/bms/settings"),
   device: () => get<DeviceResponse>("/api/bms/device"),
   system: () => get<SystemInfo>("/api/system"),
+  pauseBms: (minutes: number, pin: string) => send<BmsPause>("POST", "/api/bms/pause", pin, { minutes }),
+  resumeBms: (pin: string) => send<BmsPause>("POST", "/api/bms/resume", pin),
   events: (limit = 20, source?: EventSource) =>
     get<{ events: BmsEvent[] }>("/api/events", source ? { limit, source } : { limit }),
   overview: () => get<Overview>("/api/overview"),

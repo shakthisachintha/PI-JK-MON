@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 import { CellChart } from "@/components/CellChart";
 import { History } from "@/components/History";
 import { LiveTiles } from "@/components/LiveTiles";
@@ -18,6 +20,11 @@ export default function BatteryPage() {
         <Banner tone="bad">Cannot reach the Ray Vault service. Retrying…</Banner>
       ) : c?.link === "disabled" ? (
         <Banner tone="warn">The BMS is disabled in the configuration.</Banner>
+      ) : c?.link === "paused" ? (
+        <Banner tone="warn">
+          The BMS Bluetooth link is paused so the JK app can connect. Values below are the last ones received.{" "}
+          <Link href="/system/">Resume it on the System page.</Link>
+        </Banner>
       ) : c?.stale ? (
         <Banner tone="warn">
           {c.ts

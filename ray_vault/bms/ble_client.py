@@ -110,6 +110,11 @@ class BleSource:
         self.reboot_after_s = reboot_after_s  # 0 = never reboot the host
         self._reboot_requested = False
 
+    def resumed(self) -> None:
+        """The link was paused from the dashboard and is back: don't count the pause as a stall."""
+        self.ladder.good()
+        self.stats.recovery_stage = "ok"
+
     async def run(self, on_frame: OnFrame, on_link_change: OnLinkChange, on_event: OnEvent) -> None:
         failures = 0
         while True:
@@ -300,6 +305,9 @@ class BleSource:
                     self.stats.recovery_stage = "rerequesting"
                     await send(p.COMMAND_CELL_INFO)
                     last_cell_request = t
+        except asyncio.CancelledError:
+            reason = "stopped"  # paused from the dashboard, or the service is stopping
+            raise
         except Exception as e:
             reason = f"error: {type(e).__name__}: {e}"
             raise

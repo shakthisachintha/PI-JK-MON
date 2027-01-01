@@ -190,6 +190,16 @@ Templates:
 The SRNE only charges from mains while the load is on mains, so a grid-charging rule needs output UTI *and* charger
 CUB or SNU.
 
+## Using the JK app (pausing the BMS link)
+
+The BMS accepts one Bluetooth connection at a time, and Ray Vault normally holds it. To use the JK app, open
+**System → BMS Bluetooth** and pause the link for 15 min to 2 h (this needs the control PIN, from home or Tailscale).
+Ray Vault disconnects, stops scanning and skips all link recovery. It reconnects by itself when the time is up, or
+when you press **Resume now**. The pause survives a service restart or reboot. While paused, the BMS shows as
+`paused` (not a fault in `/api/health`), readings and history are on hold, and rules with SOC conditions don't start.
+Events: `ble_paused`, `ble_resumed`. API: `POST /api/bms/pause {"minutes": 30}` and `POST /api/bms/resume`, both
+with the `X-Control-Pin` header (up to 720 min).
+
 ## Link recovery
 
 **BMS (BLE)**, driven by the time since the last cell-data frame:

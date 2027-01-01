@@ -16,7 +16,7 @@ from ..core.clock import now_ms
 from ..core.config import Config
 from ..core.store import DAY_MS, QueryError, Store
 from ..core.system import SystemMonitor
-from ..inverter.controls import Controller
+from ..inverter.controls import Controller, PinGuard
 from ..inverter.driver import InverterDriver
 from ..rules.engine import RulesEngine
 
@@ -36,6 +36,7 @@ class AppContext:
     bms: BmsDriver | None = None
     inverter: InverterDriver | None = None
     controller: Controller | None = None
+    guard: PinGuard | None = None  # control PIN + address allowlist, for every write (inverter, rules, BMS link)
     rules: RulesEngine | None = None
     started_ms: int = field(default_factory=now_ms)
     monitor: SystemMonitor | None = None

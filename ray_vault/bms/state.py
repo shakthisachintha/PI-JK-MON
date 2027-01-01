@@ -11,6 +11,7 @@ LINK_SCANNING = "scanning"
 LINK_CONNECTING = "connecting"
 LINK_CONNECTED = "connected"
 LINK_DISCONNECTED = "disconnected"
+LINK_PAUSED = "paused"  # switched off from the dashboard, so the JK app can connect instead
 
 
 @dataclass
@@ -46,6 +47,8 @@ class State:
     device_info: dict | None = None
     device_info_ts: int | None = None
     link_status: str = LINK_SCANNING
+    paused_until_ms: int | None = None  # set while the link is paused; it resumes by itself at this time
+    paused_by: str | None = None
     counters: Counters = field(default_factory=Counters)
     ble: BleStats = field(default_factory=BleStats)
     started_ms: int = field(default_factory=now_ms)

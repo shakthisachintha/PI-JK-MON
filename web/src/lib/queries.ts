@@ -143,3 +143,19 @@ export function useHistory(sel: RangeSel | null) {
 }
 
 export type HistoryData = NonNullable<ReturnType<typeof useHistory>["data"]>;
+
+export type BmsLinkMutation = { kind: "pause"; minutes: number; pin: string } | { kind: "resume"; pin: string };
+
+/** Pause or resume the BMS Bluetooth link; refreshes everything that shows the link. */
+export function useBmsLinkMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (m: BmsLinkMutation): Promise<unknown> =>
+      m.kind === "pause" ? api.pauseBms(m.minutes, m.pin) : api.resumeBms(m.pin),
+    onSettled: () => {
+      for (const key of [queryKeys.system, queryKeys.overview, queryKeys.current, ["events"]]) {
+        qc.invalidateQueries({ queryKey: key });
+      }
+    },
+  });
+}

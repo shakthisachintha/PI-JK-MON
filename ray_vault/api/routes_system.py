@@ -73,7 +73,8 @@ def make_router(ctx: AppContext) -> APIRouter:
         if ctx.inverter is not None:
             inv = inverter_current(ctx)
             devices["inverter"] = {"link": inv["link"], "age_s": inv["age_s"], "stale": inv["stale"]}
-        degraded = not db_ok or any(d["stale"] for d in devices.values())
+        # a BMS link paused on purpose (so the JK app can connect) isn't a fault
+        degraded = not db_ok or any(d["stale"] and d["link"] != "paused" for d in devices.values())
         return {
             "status": "degraded" if degraded else "ok",
             "db_ok": db_ok,
@@ -102,6 +103,7 @@ def make_router(ctx: AppContext) -> APIRouter:
                 "adapter_resets": b.adapter_resets,
                 "last_adapter_reset_ts": b.last_adapter_reset_ts,
                 "counters": vars(st.counters),
+                **ctx.bms.pause_status(),
             }
         if ctx.inverter is not None:
             st = ctx.inverter.state

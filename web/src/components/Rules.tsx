@@ -2,13 +2,14 @@
 
 import { useEffect, useState } from "react";
 
-import { ApiError, type Rule, type RuleCondition, type RuleInput, type RuleOp, type RulesResponse } from "@/lib/api";
+import { type Rule, type RuleCondition, type RuleInput, type RuleOp, type RulesResponse } from "@/lib/api";
 import { fmtTime } from "@/lib/format";
 import { storedPin, storePin } from "@/lib/pin";
 import { type RuleMutation, useRuleMutation, useRules } from "@/lib/queries";
 
 import { Banner, buttonClass, Card, cx, Dialog, inputClass, primaryButtonClass, SectionHead } from "./ui";
 import { ReadOnlyNote } from "./ReadOnly";
+import { type PinnedSubmit, usePinned } from "./PinPrompt";
 import { clockMismatch, PiClockWarning, piClockText } from "./PiClock";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -55,83 +56,6 @@ function windowText(r: RuleInput): string {
 }
 
 // --- PIN-protected actions ---
-
-function usePinned() {
-  const mutation = useRuleMutation();
-  const [pending, setPending] = useState<((pin: string) => RuleMutation) | null>(null);
-  const [pin, setPin] = useState("");
-  const [error, setError] = useState<string | null>(null);
-
-  const run = (build: (pin: string) => RuleMutation, p: string, onDone?: () => void) => {
-    setError(null);
-    mutation.mutate(build(p), {
-      onSuccess: () => {
-        storePin(p);
-        setPending(null);
-        onDone?.();
-      },
-      onError: (e) => {
-        const status = e instanceof ApiError ? e.status : 0;
-        if (status === 401 || status === 423) {
-          storePin(null);
-          setPin("");
-          setPending(() => build);
-        }
-        setError(e.message);
-      },
-    });
-  };
-
-  /** Run a change with the tab's saved PIN, or ask for one first. */
-  const submit = (build: (pin: string) => RuleMutation, onDone?: () => void) => {
-    const p = storedPin();
-    if (p) run(build, p, onDone);
-    else {
-      setPin("");
-      setError(null);
-      setPending(() => build);
-    }
-  };
-
-  const dialog = (
-    <Dialog open={pending !== null} title="Control PIN" onClose={() => !mutation.isPending && setPending(null)}>
-      <form
-        className="flex flex-col gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (pending && pin) run(pending, pin);
-        }}
-      >
-        <input
-          className={inputClass}
-          type="password"
-          inputMode="numeric"
-          autoComplete="off"
-          autoFocus
-          value={pin}
-          onChange={(e) => setPin(e.target.value)}
-          aria-label="Control PIN"
-        />
-        {error ? <Banner tone="bad">{error}</Banner> : null}
-        <div className="flex justify-end gap-2">
-          <button type="button" className={buttonClass} onClick={() => setPending(null)}>
-            Cancel
-          </button>
-          <button type="submit" className={primaryButtonClass} disabled={!pin || mutation.isPending}>
-            {mutation.isPending ? "Saving…" : "Continue"}
-          </button>
-        </div>
-      </form>
-    </Dialog>
-  );
-  return {
-    submit,
-    dialog,
-    error: pending ? null : error,
-    clearError: () => setError(null),
-    busy: mutation.isPending,
-  };
-}
 
 // --- editor ---
 
@@ -223,7 +147,7 @@ function Editor({
   onClose: () => void;
 }) {
   const [r, setR] = useState<RuleInput>(initial);
-  const pinned = usePinned();
+  const pinned = usePinned(useRuleMutation());
   const set = (patch: Partial<RuleInput>) => setR((cur) => ({ ...cur, ...patch }));
   const unused = data.actions.filter((a) => !(a.key in r.actions));
 
@@ -478,7 +402,7 @@ function RuleRow({
   rule: Rule;
   data: RulesResponse;
   onEdit: () => void;
-  submit: ReturnType<typeof usePinned>["submit"];
+  submit: PinnedSubmit<RuleMutation>;
   busy: boolean;
 }) {
   const st = rule.state;
@@ -560,7 +484,7 @@ export function Rules() {
     initial: RuleInput;
     id: number | null;
   } | null>(null);
-  const pinned = usePinned();
+  const pinned = usePinned(useRuleMutation());
   const [hasPin, setHasPin] = useState(false);
   useEffect(() => setHasPin(!!storedPin()), [editing, pinned.busy]);
 

@@ -54,6 +54,7 @@ def make_env(tmp_path, pin: str = PIN, client: str = LAN_CLIENT) -> Env:
         return BmsLimits(s["cell_count"], s["cell_ovp"], s["cell_uvp"]) if s else None
 
     guard = PinGuard(pin, cfg.control.max_failures, cfg.control.lockout_s, allow_from=cfg.control.allow_from)
+    ctx.guard = guard
     ctx.controller = Controller(ctx.inverter, guard, limits)
     return Env(cfg, store, writer, ctx, TestClient(create_app(ctx, static_dir=None), client=(client, 50000)))
 

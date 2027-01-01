@@ -20,7 +20,7 @@ def make_router(ctx: AppContext) -> APIRouter:
         return ctx.rules
 
     def check_pin(request: Request, pin: str | None) -> None:
-        ctx.controller.guard.check(client_of(request), pin)
+        ctx.guard.check(client_of(request), pin)
 
     @r.get("")
     def list_rules(request: Request):

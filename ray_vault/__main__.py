@@ -122,6 +122,10 @@ def build(cfg: Config, args: argparse.Namespace, store: Store, writer: Backgroun
             log.info("dumping BMS frames to %s", dump_dir)
         ctx.bms = BmsDriver(store, writer, bms_state, link, cfg.storage.stale_s, dump_dir)
 
+    ctx.guard = PinGuard(
+        cfg.control.pin, cfg.control.max_failures, cfg.control.lockout_s, allow_from=cfg.control.allow_from
+    )
+
     if cfg.inverter.enabled:
         from .inverter.driver import InverterDriver
         from .inverter.profiles import get_profile
@@ -152,10 +156,7 @@ def build(cfg: Config, args: argparse.Namespace, store: Store, writer: Backgroun
                 return None
             return BmsLimits(int(s["cell_count"]), float(s["cell_ovp"]), float(s["cell_uvp"]))
 
-        guard = PinGuard(
-            cfg.control.pin, cfg.control.max_failures, cfg.control.lockout_s, allow_from=cfg.control.allow_from
-        )
-        ctx.controller = Controller(ctx.inverter, guard, bms_limits)
+        ctx.controller = Controller(ctx.inverter, ctx.guard, bms_limits)
 
         from .api.routes_system import rule_metrics
         from .rules.engine import RulesEngine

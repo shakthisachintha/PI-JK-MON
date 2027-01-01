@@ -407,6 +407,18 @@ class Store:
 
     # --- maintenance --------------------------------------------------------------
 
+    def meta_get(self, key: str) -> str | None:
+        with self.read() as r:
+            return self._meta_get(r, key)
+
+    def meta_set(self, key: str, value: str | None) -> None:
+        """Store a small persistent value (None deletes it)."""
+        with self.tx() as w:
+            if value is None:
+                w.execute("DELETE FROM meta WHERE key=?", (key,))
+            else:
+                w.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
     def _meta_get(self, c: sqlite3.Connection, key: str) -> str | None:
         row = c.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
         return row["value"] if row else None

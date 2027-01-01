@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from pydantic import BaseModel
 
 from ..bms.series import SPEC
 from ..bms.state import snapshot
 from ..core.clock import now_ms
-from .common import MAX_POINTS_CAP, AppContext, age_s, csv_response, parse_fields, parse_range
+from ..inverter.controls import ControlError
+from .common import MAX_POINTS_CAP, AppContext, age_s, client_of, csv_response, parse_fields, parse_range
 
 CURRENT_FIELDS = (
     "voltage", "current", "power", "soc", "capacity_remain", "nominal_capacity", "cycle_count",
@@ -117,7 +119,40 @@ def make_router(ctx: AppContext) -> APIRouter:
             "adapter_resets": b.adapter_resets,
             "last_adapter_reset_ts": b.last_adapter_reset_ts,
             "counters": vars(d.state.counters),
+            **d.pause_status(),
         }
+
+    return r
+
+
+class PauseRequest(BaseModel):
+    minutes: float = 30
+
+
+def make_control_router(ctx: AppContext) -> APIRouter:
+    """Pause the BLE link so the JK app can connect (the BMS accepts one connection at a time), and resume it.
+    Needs the control PIN (X-Control-Pin) from an allowed address, like inverter settings."""
+    r = APIRouter(tags=["bms"])
+
+    def checked(request: Request, pin: str | None):
+        if ctx.bms is None:
+            raise ControlError("BMS is disabled", 404)
+        if ctx.guard is None:
+            raise ControlError("control is not configured", 403)
+        ctx.guard.check(client_of(request), pin)
+        return ctx.bms
+
+    @r.post("/pause")
+    async def pause(body: PauseRequest, request: Request, x_control_pin: str | None = Header(None)):
+        d = checked(request, x_control_pin)
+        try:
+            return d.pause(body.minutes, client_of(request))
+        except ValueError as e:
+            raise ControlError(str(e), 400) from None
+
+    @r.post("/resume")
+    async def resume(request: Request, x_control_pin: str | None = Header(None)):
+        return checked(request, x_control_pin).resume(client_of(request))
 
     return r
 

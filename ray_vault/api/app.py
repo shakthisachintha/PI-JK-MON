@@ -41,6 +41,7 @@ def create_app(ctx: AppContext, static_dir: Path | None = STATIC_DIR) -> FastAPI
         return JSONResponse(status_code=400, content={"error": "; ".join(msgs) or "invalid request"})
 
     app.include_router(routes_bms.make_router(ctx), prefix="/api/bms")
+    app.include_router(routes_bms.make_control_router(ctx), prefix="/api/bms")
     # Paths from the single-device version (/api/current, /api/history, …), still used by the widgets.
     app.include_router(routes_bms.make_router(ctx), prefix="/api", include_in_schema=False)
     app.include_router(routes_inverter.make_router(ctx))

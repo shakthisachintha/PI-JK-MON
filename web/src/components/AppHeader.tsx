@@ -29,7 +29,7 @@ const DOT: Record<Tone, string> = {
 };
 
 function bmsTone(link: LinkStatus | "disabled" | undefined, stale: boolean): Tone {
-  if (!link || link === "disabled") return "off";
+  if (!link || link === "disabled" || link === "paused") return "off";
   if (link === "connected") return stale ? "warn" : "ok";
   return link === "disconnected" ? "bad" : "warn";
 }
